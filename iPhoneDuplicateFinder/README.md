@@ -1,6 +1,12 @@
 # iPhone Kopya Fotoğraf Bulucu
 
-Fotoğraf arşivindeki aynı fotoğrafın birden fazla kopyasını bulur. İki seçenek var:
+Fotoğraf arşivindeki aynı karenin birden fazla kopyasını bulur. Varsayılan olarak
+`IMG_1234.JPG`, `IMG_1234 (1).JPG`, `IMG_1234 (2).JPG`, `IMG_1234 copy.JPG` gibi
+**aynı adı taşıyan numaralı kopyaları** arar ve bunların gerçekten aynı fotoğraf
+olup olmadığını içerikten doğrular. iPhone sayacı 9999'dan sonra başa döndüğü için
+farklı yıllardaki iki fotoğraf aynı adı taşıyabilir; bunlar kopya sayılmaz.
+
+İki seçenek var:
 
 | | Nerede çalışır | Ne gerekir |
 |---|---|---|
@@ -9,14 +15,20 @@ Fotoğraf arşivindeki aynı fotoğrafın birden fazla kopyasını bulur. İki s
 
 ## Nasıl çalışır?
 
-Her fotoğraf 9×8 piksellik gri bir görüntüye küçültülür ve komşu pikseller
-karşılaştırılarak 64 bitlik bir **dHash** (algısal hash) üretilir. Hash'leri
-arasında en fazla `threshold` bit fark olan (ve en-boy oranı aynı olan)
-fotoğraflar aynı gruba konur. Böylece yalnızca birebir aynı dosyalar değil,
-WhatsApp'tan geri kaydedilmiş, sıkıştırılmış veya küçültülmüş kopyalar da bulunur.
+1. **İsim:** Dosya adının sonundaki ` (1)`, `(2)`, ` copy`, ` copy 2`, ` kopya`, ` 2`
+   gibi ekler atılır, aynı temel ada sahip dosyalar aday grup olur.
+2. **İçerik:** Aday gruptaki dosyaların aynı kare olup olmadığına bakılır.
 
-Her grupta **en yüksek çözünürlüklü** fotoğraf "saklanacak" olarak kabul edilir,
-diğerleri silinmek üzere işaretlenir.
+İçerik kontrolünde her fotoğraf 9×8 piksellik gri bir görüntüye küçültülür ve komşu pikseller
+karşılaştırılarak 64 bitlik bir **dHash** (algısal hash) üretilir. Hash'leri
+arasında en fazla `threshold` bit fark olanlar aynı kare sayılır. Böylece birebir
+aynı dosyaların yanında sıkıştırılmış veya küçültülmüş kopyalar da yakalanır.
+
+Her grupta **numarasız orijinal** (`IMG_1234.JPG`), o yoksa en yüksek çözünürlüklü
+fotoğraf saklanır; diğerleri silinmek üzere işaretlenir.
+
+İsme bakmadan tüm arşivde görsel olarak aynı fotoğrafları aramak için uygulamada
+**Görsel benzerlik** modunu, betikte `--mode benzer` seçeneğini kullanın.
 
 ## 1) iOS uygulaması
 
@@ -29,7 +41,7 @@ diğerleri silinmek üzere işaretlenir.
 4. iPhone'u bağlayın, **Signing & Capabilities** altında Apple ID'nizi (ücretsiz hesap
    yeterli) seçin ve ▶︎ ile çalıştırın.
 
-Uygulamada **Fotoğrafları Tara**'ya dokunun. Gruplar listelenir; fotoğrafa dokunarak
+Uygulamada **Aynı ad (1), (2)…** modu seçiliyken **Fotoğrafları Tara**'ya dokunun. Gruplar listelenir; fotoğrafa dokunarak
 silme seçimini değiştirebilirsiniz. **Sil** butonu iOS'un onay penceresini açar;
 silinen fotoğraflar 30 gün boyunca *Son Silinenler* albümünde kalır.
 
@@ -45,6 +57,9 @@ python3 python/find_duplicates.py ~/Pictures/iPhone
 
 Seçenekler:
 
-- `--threshold 0` — yalnızca görsel olarak birebir aynı olanlar (varsayılan `5`)
-- `--exact-only` — yalnızca bayt bayt aynı dosyalar (SHA-256, en hızlı)
+- `--mode isim` (varsayılan) — `IMG_1234 (1)` gibi numaralı kopyalar; adı eşleşip
+  içeriği farklı olanlar `[FARKLI]` olarak ayrıca listelenir ve dokunulmaz
+- `--mode benzer` — isme bakmadan görsel olarak aynı olan tüm fotoğraflar
+- `--mode birebir` — isme bakmadan bayt bayt aynı dosyalar (SHA-256, en hızlı)
+- `--threshold 0` — yalnızca piksel olarak aynı olanlar (varsayılan `5`)
 - `--move-to KLASÖR` — fazla kopyaları silmek yerine bu klasöre taşır

@@ -2,15 +2,17 @@
 """
 iPhone'dan bilgisayara aktarılmış fotoğraflar içindeki kopyaları bulur.
 
-İki tür kopya tespit edilir:
-  1. Birebir aynı dosyalar      -> SHA-256 ile (bayt bayt aynı)
-  2. Görsel olarak aynı fotoğraf -> dHash (yeniden kaydedilmiş, sıkıştırılmış,
-                                    yeniden boyutlandırılmış kopyalar)
+Modlar:
+  isim     (varsayılan) Aynı adı taşıyan numaralı kopyalar:
+           IMG_1234.jpg, IMG_1234 (1).jpg, IMG_1234 (2).jpg, "IMG_1234 copy.jpg" ...
+           Adı eşleşen dosyaların içeriği de kontrol edilir; yalnızca gerçekten
+           aynı kare olanlar kopya sayılır.
+  benzer   İsme bakmadan, görsel olarak aynı olan tüm fotoğraflar (dHash).
+  birebir  İsme bakmadan, bayt bayt aynı dosyalar (SHA-256).
 
 Kullanım:
     python3 find_duplicates.py ~/Pictures/iPhone
-    python3 find_duplicates.py ~/Pictures/iPhone --threshold 3
-    python3 find_duplicates.py ~/Pictures/iPhone --exact-only
+    python3 find_duplicates.py ~/Pictures/iPhone --mode benzer
     python3 find_duplicates.py ~/Pictures/iPhone --move-to ~/Desktop/kopyalar
 
 HEIC (iPhone'un varsayılan formatı) desteği için:
@@ -21,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import re
 import shutil
 import sys
 from collections import defaultdict
@@ -40,6 +43,21 @@ except ImportError:
     HEIC_SUPPORTED = False
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".gif", ".bmp", ".tif", ".tiff", ".webp"}
+
+
+# Dosya adının sonundaki kopya ekleri: " (1)", "(2)", " copy", " copy 2", " kopya", " 2"
+COPY_SUFFIX = re.compile(r"(?:\s*\(\d+\)|\s+(?:copy|kopya|kopyası)(?:\s+\d+)?|\s+\d{1,2})+$", re.IGNORECASE)
+
+
+def name_key(path: Path) -> tuple[str, str]:
+    """IMG_1234 (2).JPG -> ("img_1234", ".jpg")"""
+    stem = COPY_SUFFIX.sub("", path.stem) or path.stem
+    ext = path.suffix.lower().replace(".jpeg", ".jpg").replace(".heif", ".heic")
+    return stem.lower(), ext
+
+
+def has_copy_suffix(path: Path) -> bool:
+    return COPY_SUFFIX.search(path.stem) is not None
 
 
 def sha256_of(path: Path) -> str:
@@ -79,6 +97,58 @@ def find_images(root: Path) -> list[Path]:
               "birebir (SHA-256) karşılaştırılacak. Kurmak için: pip install pillow-heif\n",
               file=sys.stderr)
     return sorted(files)
+
+
+def group_by_name(files: list[Path], threshold: int) -> tuple[list[list[Path]], list[list[Path]]]:
+    """
+    Aynı temel ada sahip dosyaları (IMG_1234, IMG_1234 (1), ...) bulur ve içeriklerini
+    karşılaştırır. Döndürür: (gerçek kopya grupları, adı aynı ama içeriği farklı gruplar)
+    """
+    by_name: dict[tuple[str, str], list[Path]] = defaultdict(list)
+    for p in files:
+        by_name[name_key(p)].append(p)
+    candidates = [g for g in by_name.values() if len(g) > 1]
+
+    duplicates: list[list[Path]] = []
+    different: list[list[Path]] = []
+    for group in candidates:
+        info = []
+        for p in group:
+            d = dhash_of(p)
+            info.append((p, sha256_of(p), d[0] if d else None, d[2] if d else 0))
+
+        n = len(info)
+        parent = list(range(n))
+
+        def find(x: int) -> int:
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        for i in range(n):
+            for j in range(i + 1, n):
+                same_bytes = info[i][1] == info[j][1]
+                same_frame = (info[i][2] is not None and info[j][2] is not None
+                              and bin(info[i][2] ^ info[j][2]).count("1") <= threshold)
+                if same_bytes or same_frame:
+                    parent[find(j)] = find(i)
+
+        clusters: dict[int, list[tuple]] = defaultdict(list)
+        for i in range(n):
+            clusters[find(i)].append(info[i])
+
+        leftovers = []
+        for members in clusters.values():
+            if len(members) > 1:
+                # Saklanacak: numarasız orijinal ad, yoksa en yüksek çözünürlük.
+                members.sort(key=lambda e: (has_copy_suffix(e[0]), -e[3], str(e[0])))
+                duplicates.append([e[0] for e in members])
+            else:
+                leftovers.append(members[0][0])
+        if leftovers:
+            different.append(sorted(leftovers))
+    return duplicates, different
 
 
 def group_exact(files: list[Path]) -> list[list[Path]]:
@@ -148,10 +218,11 @@ def human_size(num: float) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Fotoğraf klasöründeki kopyaları bulur.")
     parser.add_argument("folder", type=Path, help="Taranacak klasör (iPhone'dan aktarılan fotoğraflar)")
+    parser.add_argument("--mode", choices=["isim", "benzer", "birebir"], default="isim",
+                        help="isim: IMG_1234 (1) gibi numaralı kopyalar (varsayılan); "
+                             "benzer: görsel olarak aynı tüm fotoğraflar; birebir: bayt bayt aynı dosyalar")
     parser.add_argument("--threshold", type=int, default=5,
-                        help="Benzerlik toleransı (0 = birebir aynı görüntü, varsayılan 5)")
-    parser.add_argument("--exact-only", action="store_true",
-                        help="Sadece bayt bayt aynı dosyaları bul")
+                        help="Görsel tolerans (0 = piksel olarak aynı, varsayılan 5)")
     parser.add_argument("--move-to", type=Path,
                         help="Fazla kopyaları bu klasöre taşı (orijinaller yerinde kalır)")
     args = parser.parse_args()
@@ -162,7 +233,20 @@ def main() -> None:
     files = find_images(args.folder)
     print(f"{len(files)} fotoğraf bulundu: {args.folder}\n")
 
-    groups = group_exact(files) if args.exact_only else group_similar(files, args.threshold)
+    different: list[list[Path]] = []
+    if args.mode == "isim":
+        groups, different = group_by_name(files, args.threshold)
+    elif args.mode == "birebir":
+        groups = group_exact(files)
+    else:
+        groups = group_similar(files, args.threshold)
+
+    if different:
+        print("Adı eşleşiyor ama İÇERİĞİ FARKLI (başka bir kare) — kopya sayılmadı, dokunulmayacak:")
+        for g in different:
+            for p in g:
+                print(f"  [FARKLI] {p}")
+        print()
 
     if not groups:
         print("Kopya fotoğraf bulunamadı.")

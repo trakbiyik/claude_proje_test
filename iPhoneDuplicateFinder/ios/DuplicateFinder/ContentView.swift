@@ -19,10 +19,16 @@ struct ContentView: View {
                             .foregroundStyle(.secondary)
                     }
 
+                    Picker("Ne aransın?", selection: $scanner.mode) {
+                        ForEach(ScanMode.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(scanner.isScanning)
+
                     Stepper(value: $scanner.threshold, in: 0...15) {
                         VStack(alignment: .leading) {
-                            Text("Benzerlik toleransı: \(scanner.threshold)")
-                            Text("0 = birebir aynı, 5 = önerilen, 10+ = gevşek")
+                            Text("Aynı kare toleransı: \(scanner.threshold)")
+                            Text("0 = piksel olarak aynı, 5 = önerilen, 10+ = gevşek")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -38,14 +44,20 @@ struct ContentView: View {
                 }
 
                 ForEach(scanner.groups) { group in
-                    Section("\(group.items.count) kopya") {
+                    Section(group.items.first?.filename ?? "\(group.items.count) kopya") {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(group.items) { item in
-                                    AssetThumbnail(
-                                        asset: item.asset,
-                                        isSelected: scanner.selectedForDeletion.contains(item.id)
-                                    )
+                                    VStack(spacing: 4) {
+                                        AssetThumbnail(
+                                            asset: item.asset,
+                                            isSelected: scanner.selectedForDeletion.contains(item.id)
+                                        )
+                                        Text(item.filename)
+                                            .font(.caption2)
+                                            .lineLimit(1)
+                                            .frame(width: 110)
+                                    }
                                     .onTapGesture { scanner.toggle(item) }
                                 }
                             }
